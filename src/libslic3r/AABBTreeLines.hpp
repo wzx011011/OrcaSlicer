@@ -56,70 +56,60 @@ namespace AABBTreeLines {
             static constexpr int other_coordinate = (coordinate + 1) % 2;
             using Scalar = typename LineType::Scalar;
             using Floating = typename std::conditional<std::is_floating_point<Scalar>::value, Scalar, double>::type;
-            const auto& node = tree.node(node_idx);
-            assert(node.is_valid());
-            if (node.is_leaf()) {
-                const LineType& line = lines[node.idx];
-                if (ray_origin[other_coordinate] < std::min(line.a[other_coordinate], line.b[other_coordinate]) || ray_origin[other_coordinate] >= std::max(line.a[other_coordinate], line.b[other_coordinate])) {
-                    // the second inequality is nonsharp for a reason
-                    //  without it, we may count contour border twice when the lines meet exactly at the spot of intersection. this prevents is
-                    return { 0, 0 };
-                }
 
-                Scalar line_max = std::max(line.a[coordinate], line.b[coordinate]);
-                Scalar line_min = std::min(line.a[coordinate], line.b[coordinate]);
-                if (ray_origin[coordinate] > line_max) {
-                    return { 1, 0 };
-                } else if (ray_origin[coordinate] < line_min) {
-                    return { 0, 1 };
-                } else {
-                    // find intersection of ray with line
-                    //  that is when ( line.a + t * (line.b - line.a) )[other_coordinate] == ray_origin[other_coordinate]
-                    //  t = ray_origin[oc] - line.a[oc] / (line.b[oc] - line.a[oc]);
-                    //  then we want to get value of intersection[ coordinate]
-                    //  val_c = line.a[c] + t * (line.b[c] - line.a[c]);
-                    //  Note that ray and line may overlap, when  (line.b[oc] - line.a[oc]) is zero
-                    //  In that case, we return negative number
-                    Floating distance_oc = line.b[other_coordinate] - line.a[other_coordinate];
-                    Floating t = (ray_origin[other_coordinate] - line.a[other_coordinate]) / distance_oc;
-                    Floating val_c = line.a[coordinate] + t * (line.b[coordinate] - line.a[coordinate]);
-                    if (ray_origin[coordinate] > val_c) {
-                        return { 1, 0 };
-                    } else if (ray_origin[coordinate] < val_c) {
-                        return { 0, 1 };
-                    } else { // ray origin is on boundary
-                        return { -1, -1 };
+            int intersections_above = 0;
+            int intersections_below = 0;
+            const auto ray_c  = ray_origin[coordinate];
+            const auto ray_oc = ray_origin[other_coordinate];
+
+            size_t stack[64];
+            int sp = 0;
+            stack[sp++] = node_idx;
+            while (sp > 0) {
+                const size_t cur = stack[--sp];
+                const auto& node = tree.node(cur);
+                assert(node.is_valid());
+                if (node.is_leaf()) {
+                    const LineType& line = lines[node.idx];
+                    const Scalar oc_a = line.a[other_coordinate];
+                    const Scalar oc_b = line.b[other_coordinate];
+                    if (ray_oc < std::min(oc_a, oc_b) || ray_oc >= std::max(oc_a, oc_b))
+                        continue;
+
+                    const Scalar c_a = line.a[coordinate];
+                    const Scalar c_b = line.b[coordinate];
+                    const Scalar line_max = std::max(c_a, c_b);
+                    const Scalar line_min = std::min(c_a, c_b);
+                    if (ray_c > line_max) {
+                        ++intersections_above;
+                    } else if (ray_c < line_min) {
+                        ++intersections_below;
+                    } else {
+                        const Floating distance_oc = Floating(oc_b - oc_a);
+                        const Floating t = Floating(ray_oc - oc_a) / distance_oc;
+                        const Floating val_c = Floating(c_a) + t * Floating(c_b - c_a);
+                        if (ray_c > val_c) {
+                            ++intersections_above;
+                        } else if (ray_c < val_c) {
+                            ++intersections_below;
+                        } else {
+                            return { -1, -1 };
+                        }
                     }
+                } else {
+                    const size_t left_node_idx = cur * 2 + 1;
+                    const size_t right_node_idx = left_node_idx + 1;
+                    const auto& node_left = tree.node(left_node_idx);
+                    const auto& node_right = tree.node(right_node_idx);
+                    assert(node_left.is_valid());
+                    assert(node_right.is_valid());
+                    if (node_right.bbox.min()[other_coordinate] <= ray_oc && node_right.bbox.max()[other_coordinate] >= ray_oc)
+                        stack[sp++] = right_node_idx;
+                    if (node_left.bbox.min()[other_coordinate] <= ray_oc && node_left.bbox.max()[other_coordinate] >= ray_oc)
+                        stack[sp++] = left_node_idx;
                 }
-            } else {
-                int intersections_above = 0;
-                int intersections_below = 0;
-                size_t left_node_idx = node_idx * 2 + 1;
-                size_t right_node_idx = left_node_idx + 1;
-                const auto& node_left = tree.node(left_node_idx);
-                const auto& node_right = tree.node(right_node_idx);
-                assert(node_left.is_valid());
-                assert(node_right.is_valid());
-
-                if (node_left.bbox.min()[other_coordinate] <= ray_origin[other_coordinate] && node_left.bbox.max()[other_coordinate] >= ray_origin[other_coordinate]) {
-                    auto [above, below] = coordinate_aligned_ray_hit_count<LineType, TreeType, VectorType, coordinate>(left_node_idx, tree, lines,
-                        ray_origin);
-                    if (above < 0 || below < 0)
-                        return { -1, -1 };
-                    intersections_above += above;
-                    intersections_below += below;
-                }
-
-                if (node_right.bbox.min()[other_coordinate] <= ray_origin[other_coordinate] && node_right.bbox.max()[other_coordinate] >= ray_origin[other_coordinate]) {
-                    auto [above, below] = coordinate_aligned_ray_hit_count<LineType, TreeType, VectorType, coordinate>(right_node_idx, tree, lines,
-                        ray_origin);
-                    if (above < 0 || below < 0)
-                        return { -1, -1 };
-                    intersections_above += above;
-                    intersections_below += below;
-                }
-                return { intersections_above, intersections_below };
             }
+            return { intersections_above, intersections_below };
         }
 
         template <typename LineType, typename TreeType, typename VectorType>
@@ -129,37 +119,32 @@ namespace AABBTreeLines {
             const LineType& line,
             const typename TreeType::BoundingBox& line_bb)
         {
-            const auto& node = tree.node(node_idx);
-            assert(node.is_valid());
-            if (node.is_leaf()) {
-                VectorType intersection_pt;
-                if (line_alg::intersection(line, lines[node.idx], &intersection_pt)) {
-                    return { std::pair<VectorType, size_t>(intersection_pt, node.idx) };
+            std::vector<std::pair<VectorType, size_t>> result;
+            size_t stack[64];
+            int sp = 0;
+            stack[sp++] = node_idx;
+            while (sp > 0) {
+                const size_t cur = stack[--sp];
+                const auto& node = tree.node(cur);
+                assert(node.is_valid());
+                if (node.is_leaf()) {
+                    VectorType intersection_pt;
+                    if (line_alg::intersection(line, lines[node.idx], &intersection_pt))
+                        result.emplace_back(intersection_pt, node.idx);
                 } else {
-                    return {};
+                    const size_t left_node_idx = cur * 2 + 1;
+                    const size_t right_node_idx = left_node_idx + 1;
+                    const auto& node_left = tree.node(left_node_idx);
+                    const auto& node_right = tree.node(right_node_idx);
+                    assert(node_left.is_valid());
+                    assert(node_right.is_valid());
+                    if (node_right.bbox.intersects(line_bb))
+                        stack[sp++] = right_node_idx;
+                    if (node_left.bbox.intersects(line_bb))
+                        stack[sp++] = left_node_idx;
                 }
-            } else {
-                size_t left_node_idx = node_idx * 2 + 1;
-                size_t right_node_idx = left_node_idx + 1;
-                const auto& node_left = tree.node(left_node_idx);
-                const auto& node_right = tree.node(right_node_idx);
-                assert(node_left.is_valid());
-                assert(node_right.is_valid());
-
-                std::vector<std::pair<VectorType, size_t>> result;
-
-                if (node_left.bbox.intersects(line_bb)) {
-                    std::vector<std::pair<VectorType, size_t>> intersections = get_intersections_with_line<LineType, TreeType, VectorType>(left_node_idx, tree, lines, line, line_bb);
-                    result.insert(result.end(), intersections.begin(), intersections.end());
-                }
-
-                if (node_right.bbox.intersects(line_bb)) {
-                    std::vector<std::pair<VectorType, size_t>> intersections = get_intersections_with_line<LineType, TreeType, VectorType>(right_node_idx, tree, lines, line, line_bb);
-                    result.insert(result.end(), intersections.begin(), intersections.end());
-                }
-
-                return result;
             }
+            return result;
         }
 
     } // namespace detail

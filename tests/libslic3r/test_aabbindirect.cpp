@@ -7,6 +7,10 @@
 #include <cstddef>
 #include <libslic3r/TriangleMesh.hpp>
 #include <libslic3r/AABBTreeIndirect.hpp>
+#include <libslic3r/AABBTreeLines.hpp>
+#include <libslic3r/Line.hpp>
+#include <algorithm>
+#include <cmath>
 #include <limits>
 #include <random>
 #include <utility>
@@ -188,5 +192,65 @@ TEST_CASE("First ray hit matches the depth-first search", "[AABBIndirect]")
             ++mismatches;
     }
     CHECK(hits > rays.size() / 2);
+    CHECK(mismatches == 0);
+}
+
+TEST_CASE("Iterative AABBTreeLines ray hit count and line intersections match brute force", "[AABBIndirect]")
+{
+    // Build a concave star contour with 120 edges.
+    constexpr int n_edges = 120;
+    std::vector<Line> lines;
+    lines.reserve(n_edges);
+    std::vector<Point> verts;
+    verts.reserve(n_edges);
+    for (int i = 0; i < n_edges; ++i) {
+        const double angle = 2.0 * PI * double(i) / double(n_edges);
+        const double r = (i % 2 == 0) ? 20.0 : 10.0;
+        verts.emplace_back(scale_(r * std::cos(angle)), scale_(r * std::sin(angle)));
+    }
+    for (int i = 0; i < n_edges; ++i)
+        lines.emplace_back(verts[i], verts[(i + 1) % n_edges]);
+
+    const AABBTreeLines::LinesDistancer<Line> distancer(lines);
+
+    // Center is strictly inside, far corner is strictly outside, and an edge vertex lies on boundary.
+    CHECK(distancer.outside(Point(0, 0)) == -1);
+    CHECK(distancer.outside(Point(scale_(30.0), scale_(30.0))) == 1);
+    CHECK(distancer.outside(verts[0]) == 0);
+
+    // Compare sorted line intersections against brute force on 100 random segments.
+    std::mt19937 rng(0x5eed1234u);
+    std::uniform_real_distribution<double> coord(-25.0, 25.0);
+    size_t total_hits = 0;
+    size_t mismatches = 0;
+    for (int i = 0; i < 100; ++i) {
+        const Line probe(Point(scale_(coord(rng)), scale_(coord(rng))),
+                         Point(scale_(coord(rng)), scale_(coord(rng))));
+        auto actual = distancer.intersections_with_line<true>(probe);
+
+        std::vector<std::pair<Point, size_t>> expected;
+        for (size_t idx = 0; idx < lines.size(); ++idx) {
+            Point pt;
+            if (line_alg::intersection(probe, lines[idx], &pt))
+                expected.emplace_back(pt, idx);
+        }
+        const Point a = probe.a;
+        std::sort(expected.begin(), expected.end(), [&a](const std::pair<Point, size_t> &l, const std::pair<Point, size_t> &r) {
+            return (l.first - a).cast<double>().squaredNorm() < (r.first - a).cast<double>().squaredNorm();
+        });
+
+        total_hits += actual.size();
+        if (actual.size() != expected.size()) {
+            ++mismatches;
+            continue;
+        }
+        for (size_t k = 0; k < actual.size(); ++k) {
+            if (actual[k].first != expected[k].first || actual[k].second != expected[k].second) {
+                ++mismatches;
+                break;
+            }
+        }
+    }
+    CHECK(total_hits > 0);
     CHECK(mismatches == 0);
 }

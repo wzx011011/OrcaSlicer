@@ -185,18 +185,50 @@ Points MultiPoint::_douglas_peucker(const Points &pts, const double tolerance)
         result_pts.emplace_back(*anchor);
         if (anchor_idx != floater_idx) {
             assert(pts.size() > 1);
-            std::vector<size_t> dpStack;
-            dpStack.reserve(pts.size());
-            dpStack.emplace_back(floater_idx);
+            size_t small_stack[256];
+            std::vector<size_t> heap_stack;
+            size_t *stack_ptr = small_stack;
+            if (pts.size() > 256) {
+                heap_stack.resize(pts.size());
+                stack_ptr = heap_stack.data();
+            }
+            size_t stack_top = 0;
+            stack_ptr[stack_top++] = floater_idx;
             for (;;) {
                 double max_dist_sq  = 0.0;
                 size_t furthest_idx = anchor_idx;
-                // find point furthest from line seg created by (anchor, floater) and note it
-                for (size_t i = anchor_idx + 1; i < floater_idx; ++ i) {
-                    double dist_sq = Line::distance_to_squared(pts[i], *anchor, *floater);
-                    if (dist_sq > max_dist_sq) {
-                        max_dist_sq  = dist_sq;
-                        furthest_idx = i;
+                if (floater_idx > anchor_idx + 1) {
+                    const Point a = *anchor;
+                    const Point b = *floater;
+                    const Vec2d v = (b - a).cast<double>();
+                    const double l2 = v.squaredNorm();
+                    if (l2 == 0.0) {
+                        for (size_t i = anchor_idx + 1; i < floater_idx; ++i) {
+                            const double dist_sq = (pts[i] - a).cast<double>().squaredNorm();
+                            if (dist_sq > max_dist_sq) {
+                                max_dist_sq  = dist_sq;
+                                furthest_idx = i;
+                            }
+                        }
+                    } else {
+                        for (size_t i = anchor_idx + 1; i < floater_idx; ++i) {
+                            const Vec2d va = (pts[i] - a).cast<double>();
+                            const double dot = va.dot(v);
+                            double dist_sq;
+                            if (dot <= 0.0) {
+                                dist_sq = va.squaredNorm();
+                            } else {
+                                const double t = dot / l2;
+                                if (t >= 1.0)
+                                    dist_sq = (pts[i] - b).cast<double>().squaredNorm();
+                                else
+                                    dist_sq = (t * v - va).squaredNorm();
+                            }
+                            if (dist_sq > max_dist_sq) {
+                                max_dist_sq  = dist_sq;
+                                furthest_idx = i;
+                            }
+                        }
                     }
                 }
                 // remove point if less than tolerance
@@ -204,14 +236,14 @@ Points MultiPoint::_douglas_peucker(const Points &pts, const double tolerance)
                     result_pts.emplace_back(*floater);
                     anchor_idx = floater_idx;
                     anchor     = floater;
-                    assert(dpStack.back() == floater_idx);
-                    dpStack.pop_back();
-                    if (dpStack.empty())
+                    assert(stack_ptr[stack_top - 1] == floater_idx);
+                    --stack_top;
+                    if (stack_top == 0)
                         break;
-                    floater_idx = dpStack.back();
+                    floater_idx = stack_ptr[stack_top - 1];
                 } else {
                     floater_idx = furthest_idx;
-                    dpStack.emplace_back(floater_idx);
+                    stack_ptr[stack_top++] = floater_idx;
                 }
                 floater = &pts[floater_idx];
             }
@@ -487,18 +519,50 @@ Points3 MultiPoint3::_douglas_peucker(const Points3& pts, double tolerance)
         result_pts.emplace_back(*anchor);
         if (anchor_idx != floater_idx) {
             assert(pts.size() > 1);
-            std::vector<size_t> dpStack;
-            dpStack.reserve(pts.size());
-            dpStack.emplace_back(floater_idx);
+            size_t small_stack[256];
+            std::vector<size_t> heap_stack;
+            size_t *stack_ptr = small_stack;
+            if (pts.size() > 256) {
+                heap_stack.resize(pts.size());
+                stack_ptr = heap_stack.data();
+            }
+            size_t stack_top = 0;
+            stack_ptr[stack_top++] = floater_idx;
             for (;;) {
                 double max_dist_sq  = 0.0;
                 size_t furthest_idx = anchor_idx;
-                // find point furthest from line seg created by (anchor, floater) and note it
-                for (size_t i = anchor_idx + 1; i < floater_idx; ++i) {
-                    double dist_sq = Line3::distance_to_squared(pts[i], *anchor, *floater);
-                    if (dist_sq > max_dist_sq) {
-                        max_dist_sq  = dist_sq;
-                        furthest_idx = i;
+                if (floater_idx > anchor_idx + 1) {
+                    const Point3 a = *anchor;
+                    const Point3 b = *floater;
+                    const Vec3d v = (b - a).cast<double>();
+                    const double l2 = v.squaredNorm();
+                    if (l2 == 0.0) {
+                        for (size_t i = anchor_idx + 1; i < floater_idx; ++i) {
+                            const double dist_sq = (pts[i] - a).cast<double>().squaredNorm();
+                            if (dist_sq > max_dist_sq) {
+                                max_dist_sq  = dist_sq;
+                                furthest_idx = i;
+                            }
+                        }
+                    } else {
+                        for (size_t i = anchor_idx + 1; i < floater_idx; ++i) {
+                            const Vec3d va = (pts[i] - a).cast<double>();
+                            const double dot = va.dot(v);
+                            double dist_sq;
+                            if (dot <= 0.0) {
+                                dist_sq = va.squaredNorm();
+                            } else {
+                                const double t = dot / l2;
+                                if (t >= 1.0)
+                                    dist_sq = (pts[i] - b).cast<double>().squaredNorm();
+                                else
+                                    dist_sq = (t * v - va).squaredNorm();
+                            }
+                            if (dist_sq > max_dist_sq) {
+                                max_dist_sq  = dist_sq;
+                                furthest_idx = i;
+                            }
+                        }
                     }
                 }
                 // remove point if less than tolerance
@@ -506,14 +570,14 @@ Points3 MultiPoint3::_douglas_peucker(const Points3& pts, double tolerance)
                     result_pts.emplace_back(*floater);
                     anchor_idx = floater_idx;
                     anchor     = floater;
-                    assert(dpStack.back() == floater_idx);
-                    dpStack.pop_back();
-                    if (dpStack.empty())
+                    assert(stack_ptr[stack_top - 1] == floater_idx);
+                    --stack_top;
+                    if (stack_top == 0)
                         break;
-                    floater_idx = dpStack.back();
+                    floater_idx = stack_ptr[stack_top - 1];
                 } else {
                     floater_idx = furthest_idx;
-                    dpStack.emplace_back(floater_idx);
+                    stack_ptr[stack_top++] = floater_idx;
                 }
                 floater = &pts[floater_idx];
             }
